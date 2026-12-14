@@ -1,11 +1,13 @@
 // FreeNexaNode: NexaCloud 免费容器上的 VLESS+WS 节点。
 // Node 外壳只做三件事:发订阅、转发 WebSocket 给本机 Xray、守护 Xray 进程。
 const http = require('http');
+const https = require('https');
 const net = require('net');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { parseVlessSubscription, clashConfig: convertedClashConfig, singboxConfig: convertedSingboxConfig } = require('./scripts/subscription-converter');
 
 const UUID = (process.env.UUID || '').trim();
 const PORT = parseInt(process.env.PORT || '3000', 10);
@@ -15,6 +17,8 @@ const XHTTP_PATH = '/' + UUID + '-xhttp';
 const XRAY_BIN = process.env.XRAY_BIN || path.join(__dirname, 'xray', 'xray');
 const WS_PATH = '/' + UUID;
 const EARLY_DATA = 2048;
+const MAX_SUBSCRIPTION_BYTES = 2 * 1024 * 1024;
+const SUBSCRIPTION_TIMEOUT_MS = 10000;
 
 if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(UUID)) {
   console.error('环境变量 UUID 必须是合法 UUID,请在 NexaCloud 控制台添加:名字 UUID,值填你的 UUID');
@@ -198,13 +202,57 @@ function singboxConfig(allNodes, host) {
   }, null, 2);
 }
 
+function fetchSourceSubscription() {
+  const configuredUrl = (process.env.SOURCE_SUBSCRIPTION_URL || '').trim();
+  if (!configuredUrl) return Promise.reject(new Error('SOURCE_SUBSCRIPTION_URL is not configured'));
+
+  let source;
+  try {
+    source = new URL(configuredUrl);
+  } catch {
+    return Promise.reject(new Error('SOURCE_SUBSCRIPTION_URL is invalid'));
+  }
+  if (source.protocol !== 'https:' || source.username || source.password) {
+    return Promise.reject(new Error('SOURCE_SUBSCRIPTION_URL must be an HTTPS URL without embedded credentials'));
+  }
+
+  return new Promise((resolve, reject) => {
+    const request = https.get(source, {
+      headers: { accept: 'text/plain, */*', 'accept-encoding': 'identity' },
+    }, (response) => {
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error(response.statusCode >= 300 && response.statusCode < 400
+          ? 'Subscription redirects are not supported'
+          : `Subscription provider returned HTTP ${response.statusCode}`));
+        return;
+      }
+
+      const chunks = [];
+      let totalBytes = 0;
+      response.on('data', (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_SUBSCRIPTION_BYTES) {
+          request.destroy(new Error('Subscription exceeds the size limit'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      response.on('error', reject);
+    });
+    request.setTimeout(SUBSCRIPTION_TIMEOUT_MS, () => request.destroy(new Error('Subscription request timed out')));
+    request.on('error', reject);
+  });
+}
+
 const HOME_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>山茶小站</title>
 <style>body{font-family:system-ui,sans-serif;margin:0;background:#f7f3ec;color:#3d362c;display:grid;place-items:center;min-height:100vh}
 main{max-width:560px;padding:40px 28px;text-align:center}h1{font-size:34px;margin:0 0 14px}p{line-height:1.9;color:#6b6152}</style></head>
 <body><main><h1>山茶小站</h1><p>记录山里的茶、雨后的路,和一些慢慢来的日子。<br>站点建设中,敬请期待。</p></main></body></html>`;
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const host = (req.headers.host || 'localhost').split(':')[0];
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/healthz') {
@@ -229,8 +277,63 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, headers);
     return res.end(body);
   }
+  if (url.pathname === `/${UUID}/convert`) {
+    const target = (url.searchParams.get('target') || 'clash').toLowerCase();
+    if (!['clash', 'mihomo', 'clashmeta', 'singbox', 'sing-box'].includes(target)) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Unsupported target; use clash or singbox');
+    }
+
+    let source;
+    try {
+      source = await fetchSourceSubscription();
+    } catch (error) {
+      const status = error.message.includes('not configured') ? 503
+        : error.message.includes('is invalid') || error.message.includes('must be') ? 500 : 502;
+      console.error(`[convert] ${error.message}`);
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(status === 503
+        ? 'Set SOURCE_SUBSCRIPTION_URL in the deployment environment'
+        : 'Unable to retrieve the configured subscription');
+    }
+
+    let nodes;
+    try {
+      nodes = parseVlessSubscription(source);
+    } catch (error) {
+      console.error(`[convert] ${error.message}`);
+      res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(error.message);
+    }
+
+    const headers = { 'cache-control': 'no-store', 'profile-update-interval': '6' };
+    let body;
+    try {
+      if (['clash', 'mihomo', 'clashmeta'].includes(target)) {
+        headers['Content-Type'] = 'text/yaml; charset=utf-8';
+        body = convertedClashConfig(nodes);
+      } else {
+        headers['Content-Type'] = 'application/json; charset=utf-8';
+        body = convertedSingboxConfig(nodes);
+      }
+    } catch (error) {
+      console.error(`[convert] ${error.message}`);
+      res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(error.message);
+    }
+    res.writeHead(200, headers);
+    return res.end(body);
+  }
   if (url.pathname === `/${UUID}`) {
     const base = `https://${host}/${UUID}/sub`;
+    const conversion = process.env.SOURCE_SUBSCRIPTION_URL
+      ? [
+        '',
+        '上游 VLESS 订阅转换:',
+        `Clash / mihomo: https://${host}/${UUID}/convert?target=clash`,
+        `sing-box: https://${host}/${UUID}/convert?target=singbox`,
+      ]
+      : [];
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end([
       'FreeNexaNode 订阅链接(复制到 v2rayN / v2rayNG 添加订阅):',
@@ -240,6 +343,7 @@ const server = http.createServer((req, res) => {
       'sing-box 订阅:',
       `${base}?target=singbox`, '',
       `订阅里共 ${buildNodes(host).length} 个节点。`,
+      ...conversion,
     ].join('\n'));
   }
   if (url.pathname.startsWith(XHTTP_PATH)) {
