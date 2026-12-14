@@ -131,6 +131,14 @@ function clashConfig(nodes) {
   const names = nodes.map((node) => node.name);
   const usNames = usNodes.map((node) => node.name);
   const hkNames = hkNodes.map((node) => node.name);
+  const urlTestGroup = (name, proxies) => ({
+    name,
+    type: 'url-test',
+    url: 'https://www.gstatic.com/generate_204',
+    interval: 200,
+    tolerance: 30,
+    proxies,
+  });
   const provider = (url, path) => ({
     type: 'http',
     behavior: 'classical',
@@ -144,37 +152,29 @@ function clashConfig(nodes) {
     'proxy-groups': [
       {
         name: '♻️ 自动选择',
-        type: 'url-test',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 200,
-        tolerance: 30,
-        proxies: names,
+        type: 'select',
+        proxies: ['♻️ 自动测速', ...names],
       },
       { name: '✋ 手动选择', type: 'select', proxies: names },
       {
         name: '🤖 AI',
-        type: 'url-test',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 200,
-        tolerance: 30,
-        proxies: usNames,
+        type: 'select',
+        proxies: ['🤖 AI自动测速', ...usNames],
       },
       {
         name: '🇭🇰 香港',
-        type: 'url-test',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 200,
-        tolerance: 30,
-        proxies: hkNames,
+        type: 'select',
+        proxies: ['🇭🇰 香港自动测速', ...hkNames],
       },
       {
         name: '🇺🇸 美国',
-        type: 'url-test',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 200,
-        tolerance: 30,
-        proxies: usNames,
+        type: 'select',
+        proxies: ['🇺🇸 美国自动测速', ...usNames],
       },
+      urlTestGroup('♻️ 自动测速', names),
+      urlTestGroup('🤖 AI自动测速', usNames),
+      urlTestGroup('🇭🇰 香港自动测速', hkNames),
+      urlTestGroup('🇺🇸 美国自动测速', usNames),
     ],
     'rule-providers': {
       ai: provider('https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/AI.list', 'ai'),

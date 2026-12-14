@@ -19,14 +19,21 @@ test('converts VLESS nodes to Clash YAML-compatible JSON and sing-box JSON', () 
   const clash = JSON.parse(clashConfig(nodes));
   const singbox = JSON.parse(singboxConfig(nodes));
   const groups = clash['proxy-groups'];
-  assert.deepEqual(groups.map((group) => group.name), ['♻️ 自动选择', '✋ 手动选择', '🤖 AI', '🇭🇰 香港', '🇺🇸 美国']);
-  for (const group of [groups[0], groups[2], groups[3], groups[4]]) {
+  const byName = new Map(groups.map((group) => [group.name, group]));
+  assert.deepEqual(groups.slice(0, 5).map((group) => group.name), ['♻️ 自动选择', '✋ 手动选择', '🤖 AI', '🇭🇰 香港', '🇺🇸 美国']);
+  for (const name of ['♻️ 自动测速', '🤖 AI自动测速', '🇭🇰 香港自动测速', '🇺🇸 美国自动测速']) {
+    const group = byName.get(name);
     assert.equal(group.interval, 200);
     assert.equal(group.tolerance, 30);
   }
-  assert.deepEqual(groups[2].proxies, ['US Test Node']);
-  assert.deepEqual(groups[3].proxies, ['HK Test Node']);
-  assert.deepEqual(groups[4].proxies, ['US Test Node']);
+  assert.equal(byName.get('♻️ 自动选择').type, 'select');
+  assert.deepEqual(byName.get('♻️ 自动选择').proxies.slice(0, 1), ['♻️ 自动测速']);
+  assert.deepEqual(byName.get('✋ 手动选择').proxies, ['US Test Node', 'HK Test Node']);
+  assert.deepEqual(byName.get('🤖 AI').proxies, ['🤖 AI自动测速', 'US Test Node']);
+  assert.deepEqual(byName.get('🇭🇰 香港').proxies, ['🇭🇰 香港自动测速', 'HK Test Node']);
+  assert.deepEqual(byName.get('🇺🇸 美国').proxies, ['🇺🇸 美国自动测速', 'US Test Node']);
+  assert.deepEqual(byName.get('🤖 AI自动测速').proxies, ['US Test Node']);
+  assert.deepEqual(byName.get('🇭🇰 香港自动测速').proxies, ['HK Test Node']);
   assert.ok(clash.rules.includes('RULE-SET,ads,REJECT'));
   assert.equal(clash.proxies[0]['ws-opts'].path, '/edge');
   assert.equal(clash.proxies[0].servername, 'front.example');
