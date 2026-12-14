@@ -134,6 +134,7 @@ function clashConfig(nodes) {
   const urlTestGroup = (name, proxies) => ({
     name,
     type: 'url-test',
+    hidden: true,
     url: 'https://www.gstatic.com/generate_204',
     interval: 200,
     tolerance: 30,

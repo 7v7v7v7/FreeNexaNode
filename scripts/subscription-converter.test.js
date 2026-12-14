@@ -23,6 +23,7 @@ test('converts VLESS nodes to Clash YAML-compatible JSON and sing-box JSON', () 
   assert.deepEqual(groups.slice(0, 5).map((group) => group.name), ['♻️ 自动选择', '✋ 手动选择', '🤖 AI', '🇭🇰 香港', '🇺🇸 美国']);
   for (const name of ['♻️ 自动测速', '🤖 AI自动测速', '🇭🇰 香港自动测速', '🇺🇸 美国自动测速']) {
     const group = byName.get(name);
+    assert.equal(group.hidden, true);
     assert.equal(group.interval, 200);
     assert.equal(group.tolerance, 30);
   }
