@@ -2,6 +2,7 @@
 
 const SUPPORTED_TRANSPORTS = new Set(['tcp', 'ws', 'grpc']);
 const US_NODE_NAME = /(?:美国|美西|美东|🇺🇸|\b(?:US|USA|United States|America)\b|洛杉矶|圣何塞|达拉斯|芝加哥|西雅图|硅谷|凤凰城|费利蒙|纽约|波特兰|圣迭戈|休斯顿|Los Angeles|San Jose|Dallas|Chicago|Seattle|Silicon Valley|Phoenix|Fremont|New York|Portland|San Diego|Houston)/i;
+const HK_NODE_NAME = /(?:香港|港岛|九龙|新界|🇭🇰|\bHK\b|Hong\s?Kong)/i;
 
 function decodeSubscription(content) {
   const text = content.trim();
@@ -88,8 +89,12 @@ function parseVlessSubscription(content) {
 
 function clashConfig(nodes) {
   const usNodes = nodes.filter((node) => US_NODE_NAME.test(node.name));
+  const hkNodes = nodes.filter((node) => HK_NODE_NAME.test(node.name));
   if (!usNodes.length) {
     throw new Error('No US VLESS nodes matched the AI group; node names must identify US locations');
+  }
+  if (!hkNodes.length) {
+    throw new Error('No Hong Kong VLESS nodes matched the Hong Kong group; node names must identify Hong Kong locations');
   }
 
   const proxies = nodes.map((node) => {
@@ -125,6 +130,16 @@ function clashConfig(nodes) {
   });
   const names = nodes.map((node) => node.name);
   const usNames = usNodes.map((node) => node.name);
+  const hkNames = hkNodes.map((node) => node.name);
+  const urlTestGroup = (name, proxies) => ({
+    name,
+    type: 'url-test',
+    hidden: true,
+    url: 'https://www.gstatic.com/generate_204',
+    interval: 200,
+    tolerance: 30,
+    proxies,
+  });
   const provider = (url, path) => ({
     type: 'http',
     behavior: 'classical',
@@ -138,21 +153,29 @@ function clashConfig(nodes) {
     'proxy-groups': [
       {
         name: '♻️ 自动选择',
-        type: 'url-test',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 200,
-        tolerance: 30,
-        proxies: names,
+        type: 'select',
+        proxies: ['♻️ 自动测速', ...names],
       },
       { name: '✋ 手动选择', type: 'select', proxies: names },
       {
         name: '🤖 AI',
-        type: 'url-test',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 200,
-        tolerance: 30,
-        proxies: usNames,
+        type: 'select',
+        proxies: ['🤖 AI自动测速', ...usNames],
       },
+      {
+        name: '🇭🇰 香港',
+        type: 'select',
+        proxies: ['🇭🇰 香港自动测速', ...hkNames],
+      },
+      {
+        name: '🇺🇸 美国',
+        type: 'select',
+        proxies: ['🇺🇸 美国自动测速', ...usNames],
+      },
+      urlTestGroup('♻️ 自动测速', names),
+      urlTestGroup('🤖 AI自动测速', usNames),
+      urlTestGroup('🇭🇰 香港自动测速', hkNames),
+      urlTestGroup('🇺🇸 美国自动测速', usNames),
     ],
     'rule-providers': {
       ai: provider('https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/AI.list', 'ai'),
