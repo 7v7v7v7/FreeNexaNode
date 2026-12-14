@@ -28,6 +28,12 @@ jobs:
           vars=$(echo "$res" | jq -c '.vars // {}')
           echo "$vars" > "$RUNNER_TEMP/nc-vars.json"
           for k in $(echo "$vars" | jq -r 'keys[]'); do v=$(echo "$vars" | jq -r --arg k "$k" '.[$k]'); echo "::add-mask::$v"; echo "$k=$v" >> "$GITHUB_ENV"; done
+          root=$(echo "$res" | jq -r '.build.root // "."')
+          nc_server=$(echo "$res" | jq -r '.build.server // false')
+          if [ -f "${root}/package.json" ] && [ "$nc_server" != "true" ]; then
+            echo "NC_SERVER=true" >> "$GITHUB_ENV"
+            echo "::notice::Detected package.json; deploying as a Node.js server."
+          fi
           echo "NC_INSTALL=$(echo "$res" | jq -r '.build.install // ""')" >> "$GITHUB_ENV"
           echo "NC_BUILD=$(echo "$res" | jq -r '.build.build // ""')" >> "$GITHUB_ENV"
           echo "NC_OUTPUT=$(echo "$res" | jq -r '.build.output // ""')" >> "$GITHUB_ENV"
